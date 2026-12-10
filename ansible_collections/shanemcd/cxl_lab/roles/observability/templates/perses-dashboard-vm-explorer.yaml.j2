@@ -124,6 +124,43 @@ spec:
                       ) and on (node, namespace, name) {{ selection }}
                     seriesNameFormat: '{{ "{{namespace}}/{{name}} · {{node}}" }} · {{ label }}'
 {% endfor %}
+      TierPlacement:
+        kind: Panel
+        spec:
+          display:
+            name: VM memory placement by tier (DRAM vs CXL)
+            description: >-
+              Anonymous resident memory in VM launcher cgroups per memory
+              tier, including QEMU overhead, not configured guest RAM.
+              Explicit HugeTLB guest RAM is excluded. Tier 0 is
+              CPU-attached DRAM, tier 1 the emulated CXL region. Answers:
+              is this VM's memory on the tier it is supposed to be on?
+              Migration may show the same VM on two nodes.
+          plugin:
+            kind: TimeSeriesChart
+            spec:
+              legend:
+                position: bottom
+              yAxis:
+                format:
+                  unit: bytes
+                min: 0
+                show: true
+              visual:
+                display: line
+                areaOpacity: 0
+                lineWidth: 1.5  # hardcode-ok: chart presentation, not lab configuration
+          queries:
+            - kind: TimeSeriesQuery
+              spec:
+                plugin:
+                  kind: PrometheusTimeSeriesQuery
+                  spec:
+                    query: >-
+                      sum by (node, namespace, vm, tier) (
+                        openshift:vm:memory:tier:bytes{node=~"$node", namespace=~"$namespace", vm=~"$vm"}
+                      )
+                    seriesNameFormat: '{{ "{{namespace}}/{{vm}} · {{node}} · tier {{tier}}" }}'
 {% endfor %}
     layouts:
       - kind: Grid
@@ -141,5 +178,11 @@ spec:
               content:
                 $ref: '#/spec/panels/{{ panel.key }}'
 {% endfor %}
+            - x: 0
+              "y": {{ 8 * ((5 // 2) + 1) }}
+              width: 24
+              height: 8
+              content:
+                $ref: '#/spec/panels/TierPlacement'
     duration: 1h
     refreshInterval: 30s

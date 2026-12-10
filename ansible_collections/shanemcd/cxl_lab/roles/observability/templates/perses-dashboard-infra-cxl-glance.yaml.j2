@@ -1,8 +1,9 @@
 # CXL at-a-glance dashboard (lab-owned, project
-# {{ observability_namespace }}): tier capacity/usage, workload
-# attribution, tiering traffic, VM placement. Consumes the
-# openshift:node:memory:tier:* / openshift:vm:memory:tier:* recording
-# rules from {{ observability_rule_name }}.
+# {{ observability_namespace }}): tier capacity/usage, tier utilization,
+# tiering traffic, CXL tier headroom. Consumes the
+# openshift:node:memory:tier:* recording rules from
+# {{ observability_rule_name }}. Per-VM tier placement lives on the
+# vm-explorer dashboard; this board is the per-node infrastructure view.
 #
 # Panel grid: 12x8 (half-width, third-height on the 24-column layout).
 # The threshold/line-width constants below are presentation choices of
@@ -35,47 +36,6 @@ spec:
             spec:
               labelName: node
               matchers: ['node_memory_tier_memtotal_bytes']
-      - kind: ListVariable
-        spec:
-          name: namespace
-          display: {name: VM namespace}
-          allowAllValue: true
-          allowMultiple: false
-          customAllValue: '.*'
-          defaultValue: '$__all'
-          plugin:
-            kind: PrometheusLabelValuesVariable
-            spec:
-              labelName: namespace
-              matchers: ['openshift:vm:memory:tier:bytes{node=~"$node"}']
-      - kind: ListVariable
-        spec:
-          name: vm
-          display: {name: VM}
-          allowAllValue: true
-          allowMultiple: false
-          customAllValue: '.*'
-          defaultValue: '$__all'
-          plugin:
-            kind: PrometheusLabelValuesVariable
-            spec:
-              labelName: vm
-              matchers: ['openshift:vm:memory:tier:bytes{node=~"$node", namespace=~"$namespace"}']
-      - kind: ListVariable
-        spec:
-          name: limit
-          display: {name: VM chart limit}
-          allowAllValue: false
-          allowMultiple: false
-          defaultValue: '10'
-          plugin:
-            kind: StaticListVariable
-            spec:
-              values:
-                - {label: '5', value: '5'}
-                - {label: '10', value: '10'}
-                - {label: '20', value: '20'}
-                - {label: '50', value: '50'}
     panels:
       CxlTierUsed:
         kind: Panel
@@ -85,8 +45,7 @@ spec:
             description: >-
               Used memory on the selected nodes: tier 0 is CPU-attached
               DRAM; tier 1 is the emulated CXL region. Emulation does not
-              reproduce physical CXL latency. Node panels respond only
-              to OCP node; VM namespace and VM filter the VM panels.
+              reproduce physical CXL latency.
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -150,43 +109,6 @@ spec:
                   spec:
                     query: openshift:node:memory:tier:utilization:ratio{node=~"$node"}
                     seriesNameFormat: '{{ "{{node}} · tier {{tier}}" }}'
-      CxlWorkloadsByTier:
-        kind: Panel
-        spec:
-          display:
-            name: Workload anonymous memory, by tier
-            description: >-
-              Anonymous (working-set) memory attributed to workloads per
-              tier via per-cgroup NUMA accounting. Movement from tier 0
-              to tier 1 is kernel demotion — what the memory-tiering demo
-              is about. Answers: how much workload memory has been
-              demoted onto CXL?
-          plugin:
-            kind: TimeSeriesChart
-            spec:
-              legend:
-                position: bottom
-              yAxis:
-                format:
-                  unit: bytes
-                min: 0
-                show: true
-              visual:
-                areaOpacity: 1
-                display: line
-                lineWidth: 0.25  # hardcode-ok: chart line weight, presentation only
-                stack: all
-          queries:
-            - kind: TimeSeriesQuery
-              spec:
-                plugin:
-                  kind: PrometheusTimeSeriesQuery
-                  spec:
-                    query: >-
-                      sum by (tier) (
-                        openshift:node:memory:tier:bytes{scope="workloads", utilized="true", node=~"$node"}
-                      )
-                    seriesNameFormat: '{{ "tier {{tier}}" }}'
       CxlTieringTraffic:
         kind: Panel
         spec:
@@ -223,86 +145,6 @@ spec:
                   spec:
                     query: sum (openshift:node:memory:tier:promote:rate{node=~"$node"})
                     seriesNameFormat: promote
-      CxlVMPlacement:
-        kind: Panel
-        spec:
-          display:
-            name: VM memory placement by tier
-            description: >-
-              Anonymous resident memory in VM launcher cgroups, including
-              QEMU overhead, not configured guest RAM. Explicit HugeTLB
-              guest RAM is excluded. Node, namespace and VM selectors
-              apply. The largest N VM/node pairs at the range end are
-              held fixed across the chart, with both tiers preserved.
-              Migration may show the same VM on two nodes. Lines are
-              unstacked so a large DRAM series cannot hide CXL.
-          plugin:
-            kind: TimeSeriesChart
-            spec:
-              legend:
-                position: bottom
-              yAxis:
-                format:
-                  unit: bytes
-                min: 0
-                show: true
-              visual:
-                areaOpacity: 0
-                display: line
-                lineWidth: 1.5  # hardcode-ok: chart line weight, presentation only
-          queries:
-            - kind: TimeSeriesQuery
-              spec:
-                plugin:
-                  kind: PrometheusTimeSeriesQuery
-                  spec:
-                    query: >-
-                      sum by (node, namespace, vm, tier) (
-                        openshift:vm:memory:tier:bytes{node=~"$node", namespace=~"$namespace", vm=~"$vm"}
-                      ) and on (node, namespace, vm)
-                      topk($limit, sum by (node, namespace, vm) (
-                        openshift:vm:memory:tier:bytes{node=~"$node", namespace=~"$namespace", vm=~"$vm"} @ end()
-                      ))
-                    seriesNameFormat: '{{ "{{namespace}}/{{vm}} · {{node}} · tier {{tier}}" }}'
-      CxlVMCxlResidency:
-        kind: Panel
-        spec:
-          display:
-            name: VM residency on CXL tier
-            description: >-
-              Launcher-cgroup anonymous memory on CXL (tier 1), including
-              QEMU overhead, excluding explicit HugeTLB memory. Shows the
-              top N VM/node pairs by CXL residency at the range end, after
-              applying node, namespace and VM filters. Its separate scale
-              keeps MiB of CXL visible alongside GiB of DRAM.
-          plugin:
-            kind: TimeSeriesChart
-            spec:
-              legend:
-                position: bottom
-              yAxis:
-                format:
-                  unit: bytes
-                min: 0
-                show: true
-              visual:
-                areaOpacity: 0.25
-                display: line
-                lineWidth: 1.5  # hardcode-ok: chart line weight, presentation only
-          queries:
-            - kind: TimeSeriesQuery
-              spec:
-                plugin:
-                  kind: PrometheusTimeSeriesQuery
-                  spec:
-                    query: >-
-                      sum by (node, namespace, vm) (
-                        openshift:vm:memory:tier:bytes{tier="1", node=~"$node", namespace=~"$namespace", vm=~"$vm"}
-                      ) and on (node, namespace, vm)
-                      topk($limit, sum by (node, namespace, vm) (
-                        openshift:vm:memory:tier:bytes{tier="1", node=~"$node", namespace=~"$namespace", vm=~"$vm"} @ end()
-                      ))
-                    seriesNameFormat: '{{ "{{namespace}}/{{vm}} · {{node}} on CXL" }}'
       CxlTierFree:
         kind: Panel
         spec:
@@ -373,30 +215,12 @@ spec:
               width: 12
               height: 8
               content:
-                $ref: '#/spec/panels/CxlWorkloadsByTier'
+                $ref: '#/spec/panels/CxlTieringTraffic'
             - x: 12
               "y": 8
               width: 12
               height: 8
               content:
-                $ref: '#/spec/panels/CxlTieringTraffic'
-            - x: 0
-              "y": 16
-              width: 12
-              height: 8
-              content:
-                $ref: '#/spec/panels/CxlVMPlacement'
-            - x: 12
-              "y": 16
-              width: 12
-              height: 8
-              content:
                 $ref: '#/spec/panels/CxlTierFree'
-            - x: 0
-              "y": 24
-              width: 24
-              height: 8
-              content:
-                $ref: '#/spec/panels/CxlVMCxlResidency'
     duration: 1h
     refreshInterval: 15s

@@ -181,6 +181,25 @@
         labels:
           openshift.io/cluster-monitoring: "true"
 
+- name: Remove stale lab-owned Perses dashboards before applying
+  # Panel maps merge on update, so a panel dropped from the template
+  # would linger on the cluster forever. Delete + re-create makes the
+  # rendered templates authoritative for the dashboard content. The
+  # perses operator re-syncs the deleted-and-recreated dashboards into
+  # its config store within seconds.
+  tags: [observability_content]
+  kubernetes.core.k8s:
+    state: absent
+    kubeconfig: "{{ kubeconfig_controller_path }}"
+    api_version: perses.dev/v1alpha2
+    kind: PersesDashboard
+    namespace: "{{ observability_namespace }}"
+    name: "{{ item }}"
+  loop:
+    - "{{ observability_overview_dashboard_name | default('openshift-cluster-overview') }}"
+    - infra-cxl-glance
+    - vm-explorer
+
 - name: Apply the Perses content
   tags: [observability_content]
   kubernetes.core.k8s:
